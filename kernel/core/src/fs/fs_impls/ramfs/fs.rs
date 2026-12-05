@@ -387,6 +387,8 @@ impl InodeMeta {
 
 /// Represents a directory entry within a `RamInode`.
 struct DirEntry {
+    // Set by rmdir while holding the same lock used to insert rename targets.
+    removed: bool,
     children: SlotVec<(CStr256, Arc<RamInode>)>,
     idx_map: HashMap<CStr256, usize>, // Used to accelerate indexing in `children`
     this: Weak<RamInode>,
@@ -399,6 +401,7 @@ const NUM_SPECIAL_ENTRIES: usize = 2;
 impl DirEntry {
     fn new(this: Weak<RamInode>, parent: Weak<RamInode>) -> Self {
         Self {
+            removed: false,
             children: SlotVec::new(),
             idx_map: HashMap::new(),
             this,
@@ -853,7 +856,7 @@ impl RamInode {
         }
 
         // When we got the lock, the directory may have been modified by another thread.
-        let (mut self_dir, target_dir) = write_lock_two_direntries_by_ino(
+        let (mut self_dir, mut target_dir) = write_lock_two_direntries_by_ino(
             (self.ino, self.inner.as_direntry().unwrap()),
             (target.ino, target.inner.as_direntry().unwrap()),
         );
@@ -870,6 +873,7 @@ impl RamInode {
             return Ok(false);
         }
         self_dir.remove_entry(idx);
+        target_dir.removed = true;
         drop(self_dir);
         drop(target_dir);
 
@@ -1399,6 +1403,9 @@ impl Inode for RamInode {
                     new_dir_inode.inner.as_direntry().unwrap(),
                 ),
             );
+            if target_dir.removed {
+                return Err(errno!(ENOENT, "destination directory was removed"));
+            }
             let self_inode_arc = self.this.upgrade().unwrap();
             // The source is guaranteed to exist (checked by VFS layer).
             let (src_idx, src_inode) = self_dir.get_entry(&old_name).unwrap();

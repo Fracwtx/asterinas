@@ -177,6 +177,7 @@ TEST_TMPDIR=/ext2 ./name_max/name_max
 
 ./rename/permission
 ./rename/same_inode
+./rename/removed_target_dir
 
 ./statx/btime
 

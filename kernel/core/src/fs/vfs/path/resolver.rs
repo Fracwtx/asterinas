@@ -365,18 +365,27 @@ impl PathResolver {
 
         let topology_guard = MountTopology::read_lock();
 
-        let new_root = self
-            .root
-            .find_corresponding_mount(mnt_ns, &topology_guard)
+        let resolve_in_new_ns = |path: &Path| {
+            let mount = path.mount_node();
+            let is_attached = mount.mnt_ns().upgrade().is_some_and(|orig_ns| {
+                mount.is_equal_or_descendant_of(orig_ns.root(), &topology_guard)
+            });
+
+            if is_attached {
+                path.find_corresponding_mount(mnt_ns, &topology_guard)
+            } else {
+                Some(path.clone())
+            }
+        };
+
+        let new_root = resolve_in_new_ns(&self.root)
             .ok_or_else(|| {
                 errno!(
                     EINVAL,
                     "the root directory does not exist in the target mount namespace",
                 )
             })?;
-        let new_cwd = self
-            .cwd
-            .find_corresponding_mount(mnt_ns, &topology_guard)
+        let new_cwd = resolve_in_new_ns(&self.cwd)
             .ok_or_else(|| {
                 errno!(
                     EINVAL,
